@@ -11,6 +11,6 @@
     "gulp-cssmin": "^0.2.0",
     "gulp-rename": "^2.0.0",
     "gulp-sass": "^6.0.1",
-    "sass": "^1.101.0"
+    "sass": "^2.1.0"
   }
 }
