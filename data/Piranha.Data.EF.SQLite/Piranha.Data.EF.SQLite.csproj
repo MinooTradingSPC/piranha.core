@@ -35,5 +35,10 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.*" PrivateAssets="all" />
   </ItemGroup>
+  
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.*" PrivateAssets="all" />
+  </ItemGroup>
 
 </Project>

@@ -26,7 +26,7 @@ public sealed class FakeFido2 : IFido2
 {
     public Func<RequestNewCredentialParams, CredentialCreateOptions> OnRequestNewCredential { get; set; }
         = p => CredentialCreateOptions.Create(
-            new Fido2Configuration { ServerDomain = "localhost", ServerName = "Test", Origins = new HashSet<string> { "https://localhost" } },
+            new Fido2Configuration { RPID = "localhost", RPName = "Test", Origins = new HashSet<string> { "https://localhost" } },
             new byte[] { 1, 2, 3, 4 }, p.User, p.AuthenticatorSelection, p.AttestationPreference, p.ExcludeCredentials, p.Extensions, null);
 
     public Func<MakeNewCredentialParams, CancellationToken, Task<RegisteredPublicKeyCredential>> OnMakeNewCredential { get; set; }
@@ -34,7 +34,7 @@ public sealed class FakeFido2 : IFido2
 
     public Func<GetAssertionOptionsParams, AssertionOptions> OnGetAssertionOptions { get; set; }
         = p => AssertionOptions.Create(
-            new Fido2Configuration { ServerDomain = "localhost", ServerName = "Test", Origins = new HashSet<string> { "https://localhost" } },
+            new Fido2Configuration { RPID = "localhost", RPName = "Test", Origins = new HashSet<string> { "https://localhost" } },
             new byte[] { 5, 6, 7, 8 }, p.AllowedCredentials, p.UserVerification, p.Extensions);
 
     public Func<MakeAssertionParams, CancellationToken, Task<VerifyAssertionResult>> OnMakeAssertion { get; set; }

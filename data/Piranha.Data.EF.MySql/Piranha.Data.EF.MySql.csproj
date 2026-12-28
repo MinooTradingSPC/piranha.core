@@ -29,5 +29,10 @@
     <PackageReference Include="MySql.EntityFrameworkCore" Version="10.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.*" PrivateAssets="all" />
   </ItemGroup>
+  
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="MySql.EntityFrameworkCore" Version="10.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.*" PrivateAssets="all" />
+  </ItemGroup>
 
 </Project>

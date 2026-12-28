@@ -8,6 +8,7 @@
  *
  */
 
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
@@ -91,7 +92,7 @@ public sealed class SmtpEmailSender : IEmailSender
                 await client.AuthenticateAsync(_options.UserName, _options.Password);
             }
 
-            await client.SendAsync(message);
+            await client.SendAsync(new SendRequest(message));
         }
         finally
         {

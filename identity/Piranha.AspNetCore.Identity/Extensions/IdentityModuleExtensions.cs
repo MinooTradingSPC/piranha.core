@@ -50,7 +50,7 @@ public static class IdentityModuleExtensions
     /// <param name="cookieOptions">Optional options for cookies</param>
     /// <param name="passkeyOptions">Optional options for WebAuthn/passkey sign-in. The
     /// default configuration only works for local development - hosts serving the
-    /// Manager over a real domain must set <see cref="Fido2Configuration.ServerDomain"/>
+    /// Manager over a real domain must set <see cref="Fido2Configuration.RPID"/>
     /// and <see cref="Fido2Configuration.Origins"/>.</param>
     /// <returns>The services</returns>
     public static IServiceCollection AddPiranhaIdentity<T>(this IServiceCollection services,
@@ -181,14 +181,14 @@ public static class IdentityModuleExtensions
     /// defaults only work for local development on localhost, including the
     /// default Kestrel URLs (http://localhost:5000 and https://localhost:5001).
     /// WebAuthn compares the full origin, so scheme and port must match. Any
-    /// other host must configure <see cref="Fido2Configuration.ServerDomain"/>
+    /// other host must configure <see cref="Fido2Configuration.RPID"/>
     /// and <see cref="Fido2Configuration.Origins"/> to match the real domain
     /// the Manager is served from.
     /// </summary>
     private static void SetDefaultPasskeyOptions(Fido2Configuration options)
     {
-        options.ServerDomain = "localhost";
-        options.ServerName = "Piranha Manager";
+        options.RPID = "localhost";
+        options.RPName = "Piranha Manager";
         options.Origins = new HashSet<string>
         {
             "https://localhost",
