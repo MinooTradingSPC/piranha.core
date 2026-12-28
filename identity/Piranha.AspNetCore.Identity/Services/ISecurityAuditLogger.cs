@@ -34,7 +34,8 @@ public interface ISecurityAuditLogger
     /// <param name="userId">The user id, when known</param>
     /// <param name="email">The submitted email, only when <paramref name="userId"/>
     /// is null (an unresolved account) - useful for investigating targeted
-    /// probing without ever being a secret itself</param>
+    /// probing. It is private data: an implementation must not store it in
+    /// clear text</param>
     void LogEvent(string eventType, string method, string result, Guid? userId = null, string email = null);
 }
 
