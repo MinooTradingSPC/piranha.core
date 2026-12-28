@@ -1,4 +1,4 @@
-## [1.0.17] — 2026-10-11
+## [1.0.18] — 2026-12-28
 
 ### 🚀 Features
 
@@ -2108,7 +2108,7 @@
 - Update publish pipeline again `(b1779c7f)` — Håkan Edling
 - Changed signing to not use subscription id `(e7aae168)` — Håkan Edling
 - Updated az sign in command `(aa5bac04)` — Håkan Edling
-- piranha.core: Add passwordless auth, manager themes, security hardening and media content validation `(9688bc0c)` — Ahmad Minoo
+- piranha.core: Add passwordless auth, manager themes and security fixes `(4a202738)` — Ahmad Minoo
 
 ### 📝 Documentation
 
