@@ -11,6 +11,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Piranha.AspNetCore.Identity.Data;
+using Piranha.AspNetCore.Identity.Services;
 using Piranha.Manager.LocalAuth;
 
 namespace Piranha.AspNetCore.Identity;
@@ -33,10 +34,17 @@ public class IdentitySecurity : ISecurity
     private readonly IdentityOptions _options;
 
     /// <summary>
+    /// The second sign in step.
+    /// </summary>
+    private readonly ITwoFactorSignIn _twoFactor;
+
+    /// <summary>
     /// Default constructor.
     /// </summary>
-    public IdentitySecurity(SignInManager<User> signInManager, IOptions<IdentityOptions> identityOptions, IIdentitySeed seed = null)
+    public IdentitySecurity(SignInManager<User> signInManager, IOptions<IdentityOptions> identityOptions,
+        ITwoFactorSignIn twoFactor, IIdentitySeed seed = null)
     {
+        _twoFactor = twoFactor;
         _signInManager = signInManager;
         _options = identityOptions.Value;
         _seed = seed;
@@ -56,6 +64,13 @@ public class IdentitySecurity : ISecurity
         {
             await _seed.CreateAsync();
         }
+
+        var user = await _signInManager.UserManager.FindByNameAsync(username);
+        if (user != null && await _twoFactor.IsRequiredAsync(user))
+        {
+            return await _twoFactor.CheckPasswordAsync(user, password);
+        }
+
         var result = await _signInManager.PasswordSignInAsync(username, password, false,
             _options.Lockout.MaxFailedAccessAttempts > 0 ? true : false);
 
@@ -68,6 +83,18 @@ public class IdentitySecurity : ISecurity
             return LoginResult.Locked;
         }
         return LoginResult.Failed;
+    }
+
+    /// <inheritdoc />
+    public Task<LoginResult> SignInTwoFactor(object context, string code)
+    {
+        return _twoFactor.CompleteAsync(code);
+    }
+
+    /// <inheritdoc />
+    public Task<bool> IsTwoFactorPending(object context)
+    {
+        return _twoFactor.IsPendingAsync();
     }
 
     /// <summary>

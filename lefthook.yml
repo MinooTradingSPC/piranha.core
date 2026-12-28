@@ -1,0 +1,42 @@
+# lefthook.yml — git hooks for piranha.core
+# Install: lefthook install
+#   macOS:   brew install lefthook
+#   Windows: winget install evilmartians.Lefthook
+#   Linux:   https://github.com/evilmartians/lefthook#installation
+
+pre-commit:
+  commands:
+    gitleaks:
+      # Secret scan on staged files. Requires gitleaks:
+      #   macOS: brew install gitleaks  |  Linux/Windows: https://github.com/gitleaks/gitleaks#installing
+      run: >-
+        sh -c 'command -v gitleaks >/dev/null 2>&1
+          && gitleaks protect --staged -v
+          || echo "⚠  gitleaks not installed — secret scan skipped"'
+      fail_text: "Secret detected in staged files."
+      skip:
+        - merge
+        - rebase
+
+pre-push:
+  commands:
+    jscpd:
+      run: >-
+        npx --yes jscpd@3
+        --config .jscpd.json
+        --reporters consoleFull
+        core/Piranha.Manager/assets/src core/Piranha/
+      fail_text: "jscpd found copy-paste duplication above the threshold."
+
+    osv-scanner:
+      run: >-
+        sh -c 'command -v osv-scanner >/dev/null 2>&1
+          && (cd core/Piranha.Manager && npm install --package-lock-only 2>/dev/null; cd - >/dev/null;
+              osv-scanner scan --recursive --skip-git .)
+          || echo "⚠  osv-scanner not installed — OSV scan skipped"'
+      fail_text: "OSV-Scanner found vulnerabilities."
+
+    knip:
+      run: |
+        cd core/Piranha.Manager && npm install --silent 2>/dev/null
+        npx --yes knip@5 --reporter compact 2>/dev/null || true

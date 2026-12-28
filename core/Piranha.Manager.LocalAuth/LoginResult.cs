@@ -26,5 +26,9 @@ public enum LoginResult
     /// <summary>
     /// The user account is locked.
     /// </summary>
-    Locked
+    Locked,
+    /// <summary>
+    /// The password was accepted and an authenticator code is needed.
+    /// </summary>
+    RequiresTwoFactor
 }

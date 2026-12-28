@@ -265,3 +265,10 @@ _Pvt_Extensions
 
 # Rider generated files
 .idea
+
+# lefthook local overrides and cache
+.lefthook-local.yml
+.lefthook/
+
+# jscpd report output
+jscpd-report/
