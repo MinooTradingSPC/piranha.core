@@ -28,12 +28,14 @@ namespace Piranha.AspNetCore.Identity.Controllers;
 /// email, discover which methods are available, then verify one of them.
 /// The whole point of this controller is that its responses never reveal
 /// whether <c>email</c> belongs to a real account - see the comments below
-/// wherever that matters.
+/// wherever that matters. Every POST needs an anti-forgery token, so another
+/// site can't drive a sign-in in the visitor's browser.
 /// </summary>
 [Area("Manager")]
 [Route("manager/auth")]
 [AllowAnonymous]
 [ApiController]
+[AutoValidateAntiforgeryToken]
 public sealed class PasskeyAuthController : Controller
 {
     private const string FlowTokenPurpose = "Piranha.AspNetCore.Identity.Auth.Flow.v1";
