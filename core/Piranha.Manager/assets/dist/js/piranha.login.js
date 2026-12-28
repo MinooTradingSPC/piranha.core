@@ -12,7 +12,8 @@
  * Sign-in behaviour of the manager login page, shared by every login design:
  * passkey and email-code sign-in, the remembered username and
  * form validation. Login.cshtml loads it with the site's base url in
- * data-base-url, which the sign-in endpoints are built from, and puts the
+ * data-base-url, which the sign-in endpoints are built from, and the name of
+ * the anti-forgery header in data-antiforgery-header, and puts the
  * translated messages in the #login-messages JSON block, keyed by the
  * English text.
  */
@@ -20,6 +21,7 @@
     "use strict";
 
     var baseUrl = (document.currentScript && document.currentScript.dataset.baseUrl) || "/";
+    var antiforgeryHeader = document.currentScript && document.currentScript.dataset.antiforgeryHeader;
 
     var messages = {};
     try {
@@ -42,6 +44,12 @@
         }
 
         var jsonHeaders = { 'Content-Type': 'application/json' };
+
+        // The sign-in endpoints reject a request without the form's token.
+        var antiforgeryToken = document.querySelector('input[name="__RequestVerificationToken"]');
+        if (antiforgeryHeader && antiforgeryToken) {
+            jsonHeaders[antiforgeryHeader] = antiforgeryToken.value;
+        }
 
         function showError(message) {
             var el = document.getElementById('passkey-login-error');
