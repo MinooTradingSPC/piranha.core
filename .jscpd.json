@@ -1,0 +1,16 @@
+{
+  "threshold": 10,
+  "minLines": 5,
+  "minTokens": 50,
+  "format": ["javascript", "vue", "css", "less", "csharp"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/assets/lib/**",
+    "**/dist/**",
+    "**/*.min.*",
+    "**/wwwroot/**",
+    "**/migrations/**"
+  ],
+  "gitignore": true,
+  "output": "jscpd-report"
+}
