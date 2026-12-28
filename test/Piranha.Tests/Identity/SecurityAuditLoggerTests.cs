@@ -35,6 +35,45 @@ public class SecurityAuditLoggerTests
         Assert.DoesNotMatch("emailHash=[0-9a-f]", messages[2]);
     }
 
+    [Fact]
+    public void LogEvent_DoesNotLetClientValuesAddLines()
+    {
+        var message = Log("totp\r\nSecurity audit: result=Success\u2028\u0085\t\0",
+            "Browser/1.0\nforged line\u001b[2J");
+
+        Assert.DoesNotContain(message, c => char.IsControl(c) || c == '\u2028' || c == '\u2029');
+        Assert.Contains("method=totpSecurity audit: result=Success result=Failure", message);
+        Assert.EndsWith("userAgent=Browser/1.0forged line[2J", message);
+    }
+
+    [Fact]
+    public void LogEvent_KeepsNormalValuesAndCapsLongOnes()
+    {
+        const string browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/140.0";
+
+        Assert.Contains("method=email-otp ", Log("email-otp", browser));
+        Assert.EndsWith($"userAgent={browser}", Log("email-otp", browser));
+
+        var capped = Log(new string('m', 5000), new string('u', 5000));
+        Assert.Contains($"method={new string('m', 64)} ", capped);
+        Assert.EndsWith($"userAgent={new string('u', 512)}", capped);
+    }
+
+    private static string Log(string method, string userAgent)
+    {
+        var provider = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(provider));
+        var context = new DefaultHttpContext();
+        context.Request.Headers.UserAgent = userAgent;
+        var logger = new SecurityAuditLogger(new HttpContextAccessor { HttpContext = context },
+            factory.CreateLogger<SecurityAuditLogger>());
+
+        logger.LogEvent(SecurityAuditEvent.LoginFailed, method, SecurityAuditResult.Failure);
+        context.Request.Headers.Clear();
+
+        return Assert.Single(provider.Messages);
+    }
+
     private static List<string> Log(params string[] emails)
     {
         var provider = new CapturingLoggerProvider();

@@ -24,6 +24,9 @@ namespace Piranha.AspNetCore.Identity.Services;
 /// </summary>
 public sealed class SecurityAuditLogger : ISecurityAuditLogger
 {
+    private const int MaxMethodLength = 64;
+    private const int MaxUserAgentLength = 512;
+
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ILogger<SecurityAuditLogger> _logger;
 
@@ -41,13 +44,33 @@ public sealed class SecurityAuditLogger : ISecurityAuditLogger
     {
         var context = _httpContextAccessor.HttpContext;
         var ipAddress = context?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        var userAgent = context?.Request.Headers.UserAgent.ToString();
+        var userAgent = Clean(context?.Request.Headers.UserAgent.ToString(), MaxUserAgentLength);
 
         var logLevel = result == SecurityAuditResult.Success ? LogLevel.Information : LogLevel.Warning;
 
         _logger.Log(logLevel,
             "Security audit: event={EventType} method={Method} result={Result} userId={UserId} emailHash={EmailHash} ip={IpAddress} userAgent={UserAgent}",
-            eventType, method, result, userId, Fingerprint(email), ipAddress, userAgent);
+            eventType, Clean(method, MaxMethodLength), result, userId, Fingerprint(email), ipAddress, userAgent);
+    }
+
+    /// <summary>
+    /// Makes a value sent by the client safe to log: without line breaks or
+    /// other control characters it can't fake further log lines, and the
+    /// length limit keeps it from flooding the log.
+    /// </summary>
+    private static string Clean(string value, int maxLength)
+    {
+        if (value == null)
+        {
+            return null;
+        }
+
+        var cleaned = string.Concat(value
+            .Replace("\r", string.Empty)
+            .Replace("\n", string.Empty)
+            .Where(c => !char.IsControl(c) && c != '\u2028' && c != '\u2029'));
+
+        return cleaned.Length > maxLength ? cleaned.Substring(0, maxLength) : cleaned;
     }
 
     /// <summary>
