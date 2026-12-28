@@ -29,7 +29,8 @@ public sealed class TotpService : ITotpService
 {
     private const string EnrollmentTokenPurpose = "Piranha.AspNetCore.Identity.Totp.Enrollment.v1";
     private const string SecretProtectorPurpose = "Piranha.AspNetCore.Identity.Totp.Secret.v1";
-    private const string Issuer = "Piranha Manager";
+    private const string DefaultIssuer = "Piranha Manager";
+    private const int MaxIssuerLength = 40;
     private const int SecretLength = 20;
     private static readonly TimeSpan EnrollmentTokenLifetime = TimeSpan.FromMinutes(10);
     private static readonly VerificationWindow Window = new(previous: 1, future: 1);
@@ -51,12 +52,12 @@ public sealed class TotpService : ITotpService
     }
 
     /// <inheritdoc />
-    public TotpEnrollment BeginEnrollment(User user)
+    public TotpEnrollment BeginEnrollment(User user, string issuer = null)
     {
         var key = KeyGeneration.GenerateRandomKey(SecretLength);
         var secret = Base32Encoding.ToString(key);
 
-        var provisioningUri = new OtpUri(OtpType.Totp, key, user.Email ?? user.UserName, Issuer,
+        var provisioningUri = new OtpUri(OtpType.Totp, key, user.Email ?? user.UserName, FormatIssuer(issuer),
             OtpHashMode.Sha1, digits: 6, period: 30, counter: 0).ToString();
 
         var qrGenerator = new QRCodeGenerator();
@@ -178,6 +179,29 @@ public sealed class TotpService : ITotpService
         _logger.LogInformation("TOTP authenticator revoked for user {UserId}", userId);
 
         return true;
+    }
+
+    /// <summary>
+    /// Makes a title safe to use as the issuer of an otpauth label. The
+    /// colon separates issuer from account there, and a long title would
+    /// make the QR code too dense to scan.
+    /// </summary>
+    private static string FormatIssuer(string issuer)
+    {
+        issuer = issuer?.Replace(":", " ").Trim();
+        if (string.IsNullOrEmpty(issuer))
+        {
+            return DefaultIssuer;
+        }
+
+        if (issuer.Length > MaxIssuerLength)
+        {
+            // Never cut a surrogate pair in half.
+            var length = char.IsHighSurrogate(issuer[MaxIssuerLength - 1]) ? MaxIssuerLength - 1 : MaxIssuerLength;
+            issuer = issuer.Substring(0, length).TrimEnd();
+        }
+
+        return issuer;
     }
 
     private EnrollmentPayload UnprotectEnrollment(string token)

@@ -227,4 +227,66 @@ public class TotpAuthTests : IdentityAuthTestBase
 
         return enrollment.Secret;
     }
+
+    [Theory]
+    [InlineData(null, "Piranha Manager")]
+    [InlineData("  ", "Piranha Manager")]
+    [InlineData("News: Today", "News  Today")]
+    [InlineData("0123456789012345678901234567890123456789-cut", "0123456789012345678901234567890123456789")]
+    public async Task BeginEnrollment_FormatsTheIssuer(string title, string expected)
+    {
+        var user = await CreateUserAsync($"totp-issuer-{Guid.NewGuid():N}@example.com", "Correct-Horse-1!");
+
+        using var scope = Provider.CreateScope();
+        var enrollment = scope.ServiceProvider.GetRequiredService<ITotpService>().BeginEnrollment(user, title);
+
+        Assert.Contains($"issuer={Uri.EscapeDataString(expected)}", enrollment.ProvisioningUri);
+    }
+
+    [Fact]
+    public async Task Administrator_CanSetUpAndRemoveAnotherUsersAuthenticator()
+    {
+        var admin = await CreateUserAsync("totp-admin@example.com", "Admin-Horse-1!");
+        var user = await CreateUserAsync("totp-managed@example.com", "Correct-Horse-1!");
+
+        using var scope = Provider.CreateScope();
+        var controller = await CreateTotpControllerAsync(scope.ServiceProvider, admin);
+
+        var begin = Assert.IsType<OkObjectResult>(await controller.BeginUserEnrollment(user.Id,
+            new BeginTotpEnrollmentRequest { Password = "Admin-Horse-1!" }));
+        var enrollment = Assert.IsType<TotpEnrollment>(begin.Value);
+
+        Assert.IsType<OkObjectResult>(await controller.ConfirmUserEnrollment(user.Id, new ConfirmTotpEnrollmentRequest
+        {
+            Token = enrollment.Token,
+            Code = new Totp(Base32Encoding.ToBytes(enrollment.Secret)).ComputeTotp()
+        }));
+
+        var totp = scope.ServiceProvider.GetRequiredService<ITotpService>();
+        Assert.True((await totp.GetStatusAsync(user.Id)).Enrolled);
+        Assert.False((await totp.GetStatusAsync(admin.Id)).Enrolled);
+
+        Assert.IsType<OkResult>(await controller.RevokeUser(user.Id,
+            new RevokeTotpRequest { Password = "Admin-Horse-1!" }));
+        Assert.False((await totp.GetStatusAsync(user.Id)).Enrolled);
+    }
+
+    [Fact]
+    public async Task Administrator_NeedsOwnPasswordToChangeAnotherUsersAuthenticator()
+    {
+        var admin = await CreateUserAsync("totp-admin-wrong@example.com", "Admin-Horse-1!");
+        var user = await CreateUserAsync("totp-managed-wrong@example.com", "Correct-Horse-1!");
+        await EnrollAndConfirmAsync(user);
+
+        using var scope = Provider.CreateScope();
+        var controller = await CreateTotpControllerAsync(scope.ServiceProvider, admin);
+
+        // The target user's password is not accepted either.
+        Assert.IsType<BadRequestObjectResult>(await controller.BeginUserEnrollment(user.Id,
+            new BeginTotpEnrollmentRequest { Password = "Correct-Horse-1!" }));
+        Assert.IsType<BadRequestObjectResult>(await controller.RevokeUser(user.Id, new RevokeTotpRequest()));
+
+        var totp = scope.ServiceProvider.GetRequiredService<ITotpService>();
+        Assert.True((await totp.GetStatusAsync(user.Id)).Enrolled);
+    }
 }

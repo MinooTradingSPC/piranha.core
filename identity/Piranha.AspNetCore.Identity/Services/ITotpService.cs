@@ -24,8 +24,10 @@ public interface ITotpService
     /// credential.
     /// </summary>
     /// <param name="user">The user enrolling an authenticator app</param>
+    /// <param name="issuer">The name the authenticator app shows for the
+    /// account, normally the site title</param>
     /// <returns>The enrollment challenge</returns>
-    TotpEnrollment BeginEnrollment(User user);
+    TotpEnrollment BeginEnrollment(User user, string issuer = null);
 
     /// <summary>
     /// Confirms an enrollment with a code from the authenticator app,
