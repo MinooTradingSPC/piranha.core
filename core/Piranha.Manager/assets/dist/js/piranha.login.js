@@ -10,7 +10,7 @@
 
 /*
  * Sign-in behaviour of the manager login page, shared by every login design:
- * passkey, authenticator and email-code sign-in, the remembered username and
+ * passkey and email-code sign-in, the remembered username and
  * form validation. Login.cshtml loads it with the site's base url in
  * data-base-url, which the sign-in endpoints are built from, and puts the
  * translated messages in the #login-messages JSON block, keyed by the
@@ -50,6 +50,12 @@
         }
 
         function redirectAfterSignIn(verifyResult) {
+            if (verifyResult.requiresTwoFactor) {
+                var returnUrl = new URLSearchParams(window.location.search).get('returnUrl');
+                window.location = baseUrl + 'manager/login?step=2' +
+                    (returnUrl ? '&returnUrl=' + encodeURIComponent(returnUrl) : '');
+                return;
+            }
             if (verifyResult.promptStrongMethodSetup) {
                 window.location = baseUrl + 'manager/account/security' + '?setup=1';
                 return;
@@ -129,56 +135,6 @@
             }).then(function (response) { return response.json(); });
         }
 
-        document.getElementById('totp-login-link').addEventListener('click', function (event) {
-            event.preventDefault();
-
-            var email = document.getElementById('username').value;
-            if (!email) {
-                showError(t('Enter your username or email above first, then click "Sign in with an authenticator app code" again.'));
-                return;
-            }
-
-            getFlowToken(email).then(function (optionsResult) {
-                if (optionsResult.methods.indexOf('totp') === -1) {
-                    showError(t('No authenticator app is registered for this account. Please sign in with your password instead.'));
-                    return;
-                }
-
-                // Clearing the inline display hands it back to the design's style sheet.
-                document.getElementById('totp-login-form').style.display = '';
-                document.getElementById('totp-login-form').dataset.token = optionsResult.token;
-                document.getElementById('totp-code').focus();
-            }).catch(function (error) {
-                console.log('error:', error);
-                showError(t('The authenticator sign-in could not be completed. Please try your password instead.'));
-            });
-        });
-
-        document.getElementById('totp-login-submit').addEventListener('click', function (event) {
-            event.preventDefault();
-
-            var token = document.getElementById('totp-login-form').dataset.token;
-            var code = document.getElementById('totp-code').value;
-
-            fetch(baseUrl + 'manager/auth/verify', {
-                method: 'post',
-                headers: jsonHeaders,
-                body: JSON.stringify({ token: token, method: 'totp', code: code })
-            })
-                .then(function (response) { return response.json(); })
-                .then(function (verifyResult) {
-                    if (!verifyResult.succeeded) {
-                        showError(t('The code you entered is incorrect or has expired.'));
-                        return;
-                    }
-                    redirectAfterSignIn(verifyResult);
-                })
-                .catch(function (error) {
-                    console.log('error:', error);
-                    showError(t('The authenticator sign-in could not be completed. Please try your password instead.'));
-                });
-        });
-
         document.getElementById('recovery-login-link').addEventListener('click', function (event) {
             event.preventDefault();
 
@@ -217,7 +173,7 @@
             })
                 .then(function (response) { return response.json(); })
                 .then(function (verifyResult) {
-                    if (!verifyResult.succeeded) {
+                    if (!verifyResult.succeeded && !verifyResult.requiresTwoFactor) {
                         showError(t('The code you entered is incorrect or has expired.'));
                         return;
                     }

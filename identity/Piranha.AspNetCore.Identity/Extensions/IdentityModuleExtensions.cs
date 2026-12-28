@@ -156,6 +156,7 @@ public static class IdentityModuleExtensions
 
         // TOTP authenticator-app support
         services.AddScoped<ITotpService, TotpService>();
+        services.AddScoped<ITwoFactorSignIn, TwoFactorSignIn>();
 
         // Email-otp recovery/bootstrap sign-in. IEmailSender is optional -
         // see AddPiranhaSmtpEmailSender() and IEmailSender's own doc comment.

@@ -86,11 +86,11 @@ public class ReturnUrlSecurityTests
     }
 
     [Fact]
-    public void LoginGetDropsExternalReturnUrl()
+    public async Task LoginGetDropsExternalReturnUrl()
     {
         var model = CreateLoginModel();
 
-        model.OnGet("//evil.example/login");
+        await model.OnGetAsync("//evil.example/login");
 
         Assert.Null(model.ReturnUrl);
     }
@@ -127,13 +127,24 @@ public class ReturnUrlSecurityTests
         Assert.Equal("~/manager/login/auth", redirect.Url);
     }
 
-    private static LoginModel CreateLoginModel()
+    [Fact]
+    public async Task LoginTwoFactorPostDropsExternalReturnUrl()
+    {
+        var model = CreateLoginModel(new TestSecurity { TwoFactorResult = LoginResult.Succeeded });
+
+        var result = await model.OnPostTwoFactorAsync("123456", "https://evil.example/login");
+
+        var redirect = Assert.IsType<LocalRedirectResult>(result);
+        Assert.Equal("~/manager/login/auth", redirect.Url);
+    }
+
+    private static LoginModel CreateLoginModel(ISecurity security = null)
     {
         var httpContext = new DefaultHttpContext();
         var routeData = new RouteData();
         var actionContext = new ActionContext(httpContext, routeData, new ActionDescriptor());
 
-        return new LoginModel(new TestSecurity(), CreateLocalizer())
+        return new LoginModel(security ?? new TestSecurity(), CreateLocalizer())
         {
             PageContext = new PageContext(actionContext),
             Url = new UrlHelper(actionContext)
@@ -208,6 +219,13 @@ public class ReturnUrlSecurityTests
 
     private sealed class TestSecurity : ISecurity
     {
+        public LoginResult TwoFactorResult { get; set; } = LoginResult.Failed;
+
+        public Task<LoginResult> SignInTwoFactor(object context, string code)
+        {
+            return Task.FromResult(TwoFactorResult);
+        }
+
         public Task<LoginResult> SignIn(object context, string username, string password)
         {
             return Task.FromResult(LoginResult.Succeeded);

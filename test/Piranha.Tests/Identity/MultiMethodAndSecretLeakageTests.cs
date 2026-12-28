@@ -80,27 +80,25 @@ public class MultiMethodAndSecretLeakageTests : IdentityAuthTestBase
             });
         }
 
-        // All three methods should now be listed, strongest first.
+        // Both ways in are listed, strongest first.
         var options = await GetOptionsAsync(email);
-        Assert.Equal(new[] { "passkey", "totp", "password", "email-otp" }, options.Methods);
+        Assert.Equal(new[] { "passkey", "password", "email-otp" }, options.Methods);
 
-        // Password works.
+        // Password works, followed by the authenticator code.
         using (var scope = Provider.CreateScope())
         {
             var controller = CreateAuthController(scope.ServiceProvider);
             var flowToken = (await controller.Options(new AuthOptionsRequest { Email = email })).Token;
-            var result = await controller.Verify(new AuthVerifyRequest { Token = flowToken, Method = "password", Password = password });
-            Assert.True(result.Succeeded);
-        }
+            var first = await controller.Verify(new AuthVerifyRequest { Token = flowToken, Method = "password", Password = password });
+            Assert.True(first.RequiresTwoFactor);
 
-        // TOTP works (a step-ahead code, since the earlier confirm already
-        // consumed the current step).
-        using (var scope = Provider.CreateScope())
-        {
-            var controller = CreateAuthController(scope.ServiceProvider);
-            var flowToken = (await controller.Options(new AuthOptionsRequest { Email = email })).Token;
+            using var next = Provider.CreateScope();
+            controller = NextAuthController(next.ServiceProvider, controller);
+
+            // A step-ahead code, since the earlier confirm already consumed
+            // the current step.
             var code = new Totp(Base32Encoding.ToBytes(totpSecret)).ComputeTotp(DateTime.UtcNow.AddSeconds(30));
-            var result = await controller.Verify(new AuthVerifyRequest { Token = flowToken, Method = "totp", Code = code });
+            var result = await controller.Verify(new AuthVerifyRequest { Method = "totp", Code = code });
             Assert.True(result.Succeeded);
         }
 

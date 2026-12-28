@@ -54,7 +54,7 @@ public class AuthOptionsDiscoveryTests : IdentityAuthTestBase
     }
 
     [Fact]
-    public async Task AccountWithConfirmedTotp_ListsTotpBeforePasswordAndEmailOtp()
+    public async Task AccountWithConfirmedTotp_DoesNotOfferItAsAFirstStep()
     {
         const string email = "has-totp@example.com";
         var user = await CreateUserAsync(email, "Correct-Horse-1!");
@@ -76,7 +76,7 @@ public class AuthOptionsDiscoveryTests : IdentityAuthTestBase
 
         var response = await GetOptionsAsync(email);
 
-        Assert.Equal(new[] { "totp", "password", "email-otp" }, response.Methods);
+        Assert.Equal(new[] { "password", "email-otp" }, response.Methods);
     }
 
     [Fact]

@@ -78,6 +78,7 @@ public abstract class IdentityAuthTestBase : IDisposable
         services.AddSingleton<IFido2>(Fido2);
         services.AddScoped<IPasskeyService, PasskeyService>();
         services.AddScoped<ITotpService, TotpService>();
+        services.AddScoped<ITwoFactorSignIn, TwoFactorSignIn>();
         services.AddScoped<IRecoveryService, RecoveryService>();
         services.AddSingleton<AuthRateLimiters>();
         services.AddScoped<ISecurityAuditLogger, SecurityAuditLogger>();
@@ -190,7 +191,35 @@ public abstract class IdentityAuthTestBase : IDisposable
         return controller;
     }
 
-    private static HttpContext NewHttpContext(IServiceProvider provider)
+    /// <summary>
+    /// Creates the auth controller for the request following the given one.
+    /// Pass the services of a new scope, as each request has its own.
+    /// </summary>
+    protected static PasskeyAuthController NextAuthController(IServiceProvider provider, PasskeyAuthController previous)
+    {
+        var controller = CreateAuthController(provider);
+        controller.ControllerContext = NewControllerContext(NextRequest(provider, previous.HttpContext));
+
+        return controller;
+    }
+
+    /// <summary>
+    /// Makes a new request's context that sends back the cookies an earlier
+    /// response set, the way a browser would.
+    /// </summary>
+    protected static HttpContext NextRequest(IServiceProvider provider, HttpContext previous)
+    {
+        var cookies = previous.Response.Headers.SetCookie
+            .Select(c => c.Split(';')[0])
+            .Where(c => !c.EndsWith('='));
+
+        var httpContext = NewHttpContext(provider);
+        httpContext.Request.Headers.Cookie = string.Join("; ", cookies);
+
+        return httpContext;
+    }
+
+    protected static HttpContext NewHttpContext(IServiceProvider provider)
     {
         var httpContext = new DefaultHttpContext { RequestServices = provider };
 
@@ -213,7 +242,7 @@ public abstract class IdentityAuthTestBase : IDisposable
         return httpContext;
     }
 
-    private static ControllerContext NewControllerContext(HttpContext httpContext) => new()
+    protected static ControllerContext NewControllerContext(HttpContext httpContext) => new()
     {
         HttpContext = httpContext,
         RouteData = new RouteData(),

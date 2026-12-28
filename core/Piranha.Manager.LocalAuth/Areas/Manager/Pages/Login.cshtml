@@ -30,9 +30,6 @@
         "No passkey is registered for this account. Please sign in with your password instead.",
         "The code you entered is incorrect or has expired.",
         "The passkey sign-in could not be completed. Please try your password instead.",
-        "Enter your username or email above first, then click \"Sign in with an authenticator app code\" again.",
-        "No authenticator app is registered for this account. Please sign in with your password instead.",
-        "The authenticator sign-in could not be completed. Please try your password instead.",
         "Enter your username or email above first, then click \"Email me a sign-in code\" again.",
         "The sign-in code could not be sent. Please try your password instead.",
         "The sign-in could not be completed. Please try your password instead."
@@ -91,7 +88,30 @@
                     <p class="login-label">@name</p>
                     <h1 class="login-heading">@Model.Title</h1>
                     <p class="login-subheading">@Model.Subtitle</p>
-                    <form method="post" class="needs-validation" novalidate>
+                    @if (Model.TwoFactorStep)
+                    {
+                    <form method="post" action="@Url.Page("Login", "TwoFactor", new { area = "Manager", returnUrl = Model.ReturnUrl })" class="needs-validation" novalidate>
+                        @Html.AntiForgeryToken()
+                        @if (Model.Errors.Any())
+                        {
+                            <p class="error-message" role="alert">@string.Join("\r\n", Model.Errors)</p>
+                        }
+
+                        <p class="login-note">@Localizer.General["Enter the 6-digit code from your authenticator app."]</p>
+                        <div class="login-field">
+                            <label for="two-factor-code" class="login-label">@Localizer.General["Authenticator code"]</label>
+                            <input autofocus id="two-factor-code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" type="text" class="form-control login-code" placeholder="000000">
+                        </div>
+                        <button class="btn-login" type="submit">@Localizer.General["Login"] <i class="fas @(isRightToLeft ? "fa-arrow-left" : "fa-arrow-right")" aria-hidden="true"></i></button>
+                        <div class="login-methods">
+                            <a href="@Url.Content("~/manager/login")" class="login-method">@Localizer.General["Cancel"]</a>
+                        </div>
+                    </form>
+                    }
+                    else
+                    {
+                    @* An explicit action, so an expired code step doesn't post the password to its handler. *@
+                    <form method="post" action="@Url.Page("Login", null, new { area = "Manager", returnUrl = Model.ReturnUrl })" class="needs-validation" novalidate>
                         @Html.AntiForgeryToken()
                         @if (Model.Errors.Any())
                         {
@@ -116,12 +136,6 @@
                             <div class="login-divider"><span class="login-label">@Localizer.General["Or"]</span></div>
                             <div class="login-methods">
                                 <a href="#" id="passkey-login-link" class="login-method"><i class="fas fa-fingerprint" aria-hidden="true"></i>@Localizer.General["Sign in with a passkey instead"]</a>
-                                <a href="#" id="totp-login-link" class="login-method"><i class="fas fa-mobile-screen" aria-hidden="true"></i>@Localizer.General["Sign in with an authenticator app code"]</a>
-                                <div id="totp-login-form" style="display:none" class="login-subform">
-                                    <label for="totp-code" class="login-label">@Localizer.General["Authenticator code"]</label>
-                                    <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" type="text" class="form-control login-code" placeholder="000000">
-                                    <button id="totp-login-submit" type="button" class="btn-login">@Localizer.General["Login"]</button>
-                                </div>
                                 <a href="#" id="recovery-login-link" class="login-method"><i class="fas fa-envelope" aria-hidden="true"></i>@Localizer.General["Email me a sign-in code"]</a>
                                 <div id="recovery-login-form" style="display:none" class="login-subform">
                                     <p class="login-note">@Localizer.General["If that email has an account, we've sent it a code. Check your inbox."]</p>
@@ -133,6 +147,7 @@
                             <p id="passkey-login-error" class="error-message" role="alert" style="display:none"></p>
                         }
                     </form>
+                    }
                 </div>
                 <footer class="login-footer">
                     <span class="login-label">&copy; @DateTime.Now.Year @name</span>

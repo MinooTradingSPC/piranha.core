@@ -100,6 +100,12 @@ namespace Piranha.Manager.LocalAuth.Areas.Manager.Pages
         public bool PasskeysEnabled => _passkeySupport?.IsEnabled ?? false;
 
         /// <summary>
+        /// Gets if the page asks for the authenticator code instead of the
+        /// username and password.
+        /// </summary>
+        public bool TwoFactorStep { get; private set; }
+
+        /// <summary>
         /// Gets/sets the model for binding form data.
         /// </summary>
         /// <value></value>
@@ -142,7 +148,8 @@ namespace Piranha.Manager.LocalAuth.Areas.Manager.Pages
         /// Gets the login page.
         /// </summary>
         /// <param name="returnUrl">The optional return url</param>
-        public void OnGet(string returnUrl = null)
+        /// <param name="step">2 to continue a sign in waiting for its code</param>
+        public async Task OnGetAsync(string returnUrl = null, int step = 1)
         {
             if (!string.IsNullOrEmpty(ErrorMessage))
             {
@@ -150,6 +157,7 @@ namespace Piranha.Manager.LocalAuth.Areas.Manager.Pages
             }
 
             ReturnUrl = Url.IsLocalUrl(returnUrl) ? returnUrl : null;
+            TwoFactorStep = step == 2 && await _service.IsTwoFactorPending(HttpContext);
         }
 
         /// <summary>
@@ -160,13 +168,56 @@ namespace Piranha.Manager.LocalAuth.Areas.Manager.Pages
         {
             await _service.SignOut(HttpContext);
 
-            if (!ModelState.IsValid || (await _service.SignIn(HttpContext, Input.Username, Input.Password)) != LoginResult.Succeeded)
+            ReturnUrl = Url.IsLocalUrl(returnUrl) ? returnUrl : null;
+
+            var result = ModelState.IsValid
+                ? await _service.SignIn(HttpContext, Input.Username, Input.Password)
+                : LoginResult.Failed;
+
+            if (result == LoginResult.RequiresTwoFactor)
+            {
+                TwoFactorStep = true;
+                return Page();
+            }
+
+            if (result != LoginResult.Succeeded)
             {
                 ModelState.Clear();
                 ModelState.AddModelError(string.Empty, _localizer.General["Username and/or password are incorrect."].Value);
                 return Page();
             }
 
+            return SignedIn(returnUrl);
+        }
+
+        /// <summary>
+        /// Handles the authenticator code of the second sign in step.
+        /// </summary>
+        /// <param name="code">The code</param>
+        /// <param name="returnUrl">The optional return url</param>
+        public async Task<IActionResult> OnPostTwoFactorAsync([FromForm] string code, string returnUrl = null)
+        {
+            ReturnUrl = Url.IsLocalUrl(returnUrl) ? returnUrl : null;
+
+            if (await _service.SignInTwoFactor(HttpContext, code) == LoginResult.Succeeded)
+            {
+                return SignedIn(returnUrl);
+            }
+
+            // Input isn't part of this form.
+            ModelState.Clear();
+
+            // Start over with the password once the first step has expired.
+            TwoFactorStep = await _service.IsTwoFactorPending(HttpContext);
+            ModelState.AddModelError(string.Empty, TwoFactorStep
+                ? _localizer.General["The code you entered is incorrect or has expired."].Value
+                : _localizer.General["Your sign-in has expired. Please enter your password again."].Value);
+
+            return Page();
+        }
+
+        private IActionResult SignedIn(string returnUrl)
+        {
             if (Url.IsLocalUrl(returnUrl))
             {
                 return LocalRedirect($"~/manager/login/auth?returnUrl={ Uri.EscapeDataString(returnUrl) }");

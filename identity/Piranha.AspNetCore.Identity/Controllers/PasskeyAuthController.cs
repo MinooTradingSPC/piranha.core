@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Piranha.AspNetCore.Identity.Data;
 using Piranha.AspNetCore.Identity.Models;
 using Piranha.AspNetCore.Identity.Services;
+using Piranha.Manager.LocalAuth;
 
 namespace Piranha.AspNetCore.Identity.Controllers;
 
@@ -41,7 +42,7 @@ public sealed class PasskeyAuthController : Controller
     private readonly UserManager<User> _userManager;
     private readonly SignInManager<User> _signInManager;
     private readonly IPasskeyService _passkeys;
-    private readonly ITotpService _totp;
+    private readonly ITwoFactorSignIn _twoFactor;
     private readonly IRecoveryService _recovery;
     private readonly AuthRateLimiters _rateLimiters;
     private readonly ISecurityAuditLogger _auditLogger;
@@ -52,14 +53,14 @@ public sealed class PasskeyAuthController : Controller
     /// Default constructor.
     /// </summary>
     public PasskeyAuthController(UserManager<User> userManager, SignInManager<User> signInManager,
-        IPasskeyService passkeys, ITotpService totp, IRecoveryService recovery, AuthRateLimiters rateLimiters,
+        IPasskeyService passkeys, ITwoFactorSignIn twoFactor, IRecoveryService recovery, AuthRateLimiters rateLimiters,
         ISecurityAuditLogger auditLogger, IDataProtectionProvider dataProtectionProvider,
         ILogger<PasskeyAuthController> logger)
     {
         _userManager = userManager;
         _signInManager = signInManager;
         _passkeys = passkeys;
-        _totp = totp;
+        _twoFactor = twoFactor;
         _recovery = recovery;
         _rateLimiters = rateLimiters;
         _auditLogger = auditLogger;
@@ -79,8 +80,9 @@ public sealed class PasskeyAuthController : Controller
         var email = request?.Email?.Trim();
         var user = string.IsNullOrEmpty(email) ? null : await FindUserAsync(email);
 
-        // Ordered strongest-first (design doc §6.5: passkey > totp >
-        // password > email-otp). "password" is always offered: every
+        // Ordered strongest-first (design doc §6.5: passkey > password >
+        // email-otp). An authenticator app isn't listed: it's the second
+        // step after password or email-otp, never a way in by itself. "password" is always offered: every
         // account that exists today has one (there is no other way to have
         // created it yet). "email-otp" is always offered too, last - it's
         // the recovery/bootstrap path (#175), never the default when a
@@ -90,10 +92,6 @@ public sealed class PasskeyAuthController : Controller
         if (user != null && await UserHasPasskeyAsync(user))
         {
             methods.Add("passkey");
-        }
-        if (user != null && (await _totp.GetStatusAsync(user.Id)).Enrolled)
-        {
-            methods.Add("totp");
         }
         methods.Add("password");
         methods.Add("email-otp");
@@ -187,17 +185,47 @@ public sealed class PasskeyAuthController : Controller
             }
         }
 
+        // The second step takes its user from the cookie set by the first,
+        // never from the request.
+        if (request?.Method == "totp")
+        {
+            return await _twoFactor.CompleteAsync(request.Code) == LoginResult.Succeeded
+                ? Success(request.Method, returnUrl)
+                : GenericFailure();
+        }
+
         var user = email == null ? null : await FindUserAsync(email);
-
-        var succeeded = user != null && await VerifyMethodAsync(user, request);
-
-        if (!succeeded)
+        if (user == null)
         {
             return GenericFailure();
         }
 
+        var requiresTwoFactor = request.Method != "passkey" && await _twoFactor.IsRequiredAsync(user);
+        if (requiresTwoFactor && request.Method == "password")
+        {
+            return await _twoFactor.CheckPasswordAsync(user, request.Password) == LoginResult.RequiresTwoFactor
+                ? TwoFactorRequired()
+                : GenericFailure();
+        }
+
+        if (!await VerifyMethodAsync(user, request, requiresTwoFactor))
+        {
+            return GenericFailure();
+        }
+
+        if (requiresTwoFactor)
+        {
+            await _twoFactor.BeginAsync(user);
+            return TwoFactorRequired();
+        }
+
         await _signInManager.SignInAsync(user, isPersistent: false);
 
+        return Success(request.Method, returnUrl);
+    }
+
+    private AuthVerifyResponse Success(string method, string returnUrl)
+    {
         var target = Url.IsLocalUrl(returnUrl)
             ? $"/manager/login/auth?returnUrl={Uri.EscapeDataString(returnUrl)}"
             : "/manager/login/auth";
@@ -206,11 +234,11 @@ public sealed class PasskeyAuthController : Controller
         {
             Succeeded = true,
             ReturnUrl = target,
-            PromptStrongMethodSetup = request.Method == "email-otp"
+            PromptStrongMethodSetup = method == "email-otp"
         };
     }
 
-    private async Task<bool> VerifyMethodAsync(User user, AuthVerifyRequest request)
+    private async Task<bool> VerifyMethodAsync(User user, AuthVerifyRequest request, bool requiresTwoFactor)
     {
         if (await _userManager.IsLockedOutAsync(user))
         {
@@ -222,17 +250,18 @@ public sealed class PasskeyAuthController : Controller
         {
             "password" => await VerifyPasswordAsync(user, request.Password),
             "passkey" => await VerifyPasskeyAsync(user, request),
-            "totp" => await _totp.VerifyCodeAsync(user.Id, request.Code),
             "email-otp" => await _recovery.VerifyCodeAsync(user.Id, request.Code),
             _ => false
         };
 
-        if (succeeded)
+        // With a second step still to come, nothing has succeeded yet and
+        // the failed attempts must not be cleared.
+        if (succeeded && !requiresTwoFactor)
         {
             await _userManager.ResetAccessFailedCountAsync(user);
             _auditLogger.LogEvent(SecurityAuditEvent.LoginSucceeded, request.Method, SecurityAuditResult.Success, user.Id);
         }
-        else
+        else if (!succeeded)
         {
             await _userManager.AccessFailedAsync(user);
             _auditLogger.LogEvent(SecurityAuditEvent.LoginFailed, request.Method, SecurityAuditResult.Failure, user.Id);
@@ -290,6 +319,12 @@ public sealed class PasskeyAuthController : Controller
 
         return passkeys.Count > 0;
     }
+
+    private static AuthVerifyResponse TwoFactorRequired() => new()
+    {
+        Succeeded = false,
+        RequiresTwoFactor = true
+    };
 
     private static AuthVerifyResponse GenericFailure() => new()
     {

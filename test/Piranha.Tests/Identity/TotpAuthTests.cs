@@ -8,13 +8,17 @@
  *
  */
 
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using OtpNet;
+using Piranha.AspNetCore.Identity;
+using Piranha.AspNetCore.Identity.Controllers;
 using Piranha.AspNetCore.Identity.Data;
 using Piranha.AspNetCore.Identity.Models;
 using Piranha.AspNetCore.Identity.Services;
+using Piranha.Manager.LocalAuth;
 using Xunit;
 
 namespace Piranha.Tests.Identity;
@@ -27,32 +31,149 @@ namespace Piranha.Tests.Identity;
 /// </summary>
 public class TotpAuthTests : IdentityAuthTestBase
 {
-    [Fact]
-    public async Task EnrollConfirmThenSignIn_Succeeds()
-    {
-        const string email = "totp-happy-path@example.com";
-        var user = await CreateUserAsync(email, "Correct-Horse-1!");
+    private const string Password = "Correct-Horse-1!";
 
+    public TotpAuthTests() : base(services => services.AddSingleton<IEmailSender, FakeEmailSender>())
+    {
+    }
+
+    [Theory]
+    [InlineData("password")]
+    [InlineData("email-otp")]
+    public async Task FirstStep_DoesNotSignInUntilTheCodeIsAccepted(string method)
+    {
+        var email = $"totp-{method}@example.com";
+        var user = await CreateUserAsync(email, Password);
+        var secret = await EnrollAndConfirmAsync(user);
+
+        using var scope = Provider.CreateScope();
+        var (controller, first) = await FirstStepAsync(scope.ServiceProvider, user, method);
+
+        Assert.True(first.RequiresTwoFactor);
+        Assert.False(first.Succeeded);
+        Assert.False(HasSession(controller.HttpContext));
+
+        using var next = Provider.CreateScope();
+        controller = NextAuthController(next.ServiceProvider, controller);
+        var second = await controller.Verify(new AuthVerifyRequest
+        {
+            Method = "totp",
+            Code = NextCode(secret)
+        }, "/protected");
+
+        Assert.True(second.Succeeded);
+        Assert.Equal("/manager/login/auth?returnUrl=%2Fprotected", second.ReturnUrl);
+        Assert.True(HasSession(controller.HttpContext));
+    }
+
+    [Fact]
+    public async Task Code_WithoutAFirstStep_IsRejected()
+    {
+        const string email = "totp-alone@example.com";
+        var user = await CreateUserAsync(email, Password);
         var secret = await EnrollAndConfirmAsync(user);
         var flowToken = (await GetOptionsAsync(email)).Token;
 
-        // Confirmation already consumed the *current* time step; use the
-        // next one (still valid under VerificationWindow(1,1)) so this
-        // doesn't race the 30-second window confirmation just used.
-        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(DateTime.UtcNow.AddSeconds(30));
-
         using var scope = Provider.CreateScope();
-        var authController = CreateAuthController(scope.ServiceProvider);
-
-        var result = await authController.Verify(new AuthVerifyRequest
+        var controller = CreateAuthController(scope.ServiceProvider);
+        var result = await controller.Verify(new AuthVerifyRequest
         {
             Token = flowToken,
             Method = "totp",
-            Code = code
+            Code = NextCode(secret)
         });
 
-        Assert.True(result.Succeeded);
+        Assert.False(result.Succeeded);
+        Assert.False(HasSession(controller.HttpContext));
     }
+
+    [Fact]
+    public async Task FormSignIn_RequiresTheCode()
+    {
+        const string email = "totp-form@example.com";
+        var user = await CreateUserAsync(email, Password);
+        var secret = await EnrollAndConfirmAsync(user);
+
+        using var scope = Provider.CreateScope();
+        var first = NewHttpContext(scope.ServiceProvider);
+        var security = ActivatorUtilities.CreateInstance<IdentitySecurity>(scope.ServiceProvider);
+
+        Assert.Equal(LoginResult.RequiresTwoFactor, await security.SignIn(first, email, Password));
+        Assert.False(HasSession(first));
+
+        using var next = Provider.CreateScope();
+        var second = NextRequest(next.ServiceProvider, first);
+        security = ActivatorUtilities.CreateInstance<IdentitySecurity>(next.ServiceProvider);
+        Assert.True(await security.IsTwoFactorPending(second));
+        Assert.Equal(LoginResult.Failed, await security.SignInTwoFactor(second, "000000"));
+        Assert.Equal(LoginResult.Succeeded, await security.SignInTwoFactor(second, NextCode(secret)));
+        Assert.True(HasSession(second));
+    }
+
+    [Fact]
+    public async Task PasswordChange_VoidsAPendingSecondStep()
+    {
+        const string email = "totp-stamp@example.com";
+        var user = await CreateUserAsync(email, Password);
+        await EnrollAndConfirmAsync(user);
+
+        using var scope = Provider.CreateScope();
+        var (controller, _) = await FirstStepAsync(scope.ServiceProvider, user, "password");
+
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<User>>();
+        await userManager.UpdateSecurityStampAsync(await userManager.FindByEmailAsync(email));
+
+        using var next = Provider.CreateScope();
+        NextRequest(next.ServiceProvider, controller.HttpContext);
+        Assert.False(await next.ServiceProvider.GetRequiredService<ITwoFactorSignIn>().IsPendingAsync());
+    }
+
+    [Fact]
+    public async Task CorrectPasswordBetweenWrongCodes_StillLocksTheAccount()
+    {
+        const string email = "totp-interleaved@example.com";
+        var user = await CreateUserAsync(email, Password);
+        await EnrollAndConfirmAsync(user);
+
+        for (var i = 0; i < MaxFailedAccessAttempts; i++)
+        {
+            using var scope = Provider.CreateScope();
+            var (controller, first) = await FirstStepAsync(scope.ServiceProvider, user, "password");
+            Assert.True(first.RequiresTwoFactor);
+
+            using var next = Provider.CreateScope();
+            controller = NextAuthController(next.ServiceProvider, controller);
+            await controller.Verify(new AuthVerifyRequest { Method = "totp", Code = "000000" });
+        }
+
+        using var lockoutScope = Provider.CreateScope();
+        var userManager = lockoutScope.ServiceProvider.GetRequiredService<UserManager<User>>();
+
+        Assert.True(await userManager.IsLockedOutAsync(await userManager.FindByEmailAsync(email)));
+    }
+
+    private async Task<(PasskeyAuthController, AuthVerifyResponse)> FirstStepAsync(IServiceProvider provider,
+        User user, string method)
+    {
+        var flowToken = (await GetOptionsAsync(user.Email)).Token;
+        var controller = CreateAuthController(provider);
+        var request = new AuthVerifyRequest { Token = flowToken, Method = method, Password = Password };
+
+        if (method == "email-otp")
+        {
+            await controller.RequestEmailOtp(new EmailOtpRequestRequest { Token = flowToken });
+            request.Code = ((FakeEmailSender)Provider.GetRequiredService<IEmailSender>()).GetLastCode();
+        }
+
+        return (controller, await controller.Verify(request));
+    }
+
+    private static bool HasSession(HttpContext context) =>
+        context.Response.Headers.SetCookie.Any(c => c.StartsWith(".AspNetCore.Identity.Application="));
+
+    // Confirmation already used the current time step.
+    private static string NextCode(string secret) =>
+        new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(DateTime.UtcNow.AddSeconds(30));
 
     [Fact]
     public async Task ConfirmEnrollment_WithWrongCode_Fails()
@@ -136,42 +257,12 @@ public class TotpAuthTests : IdentityAuthTestBase
     }
 
     [Fact]
-    public async Task RepeatedFailedTotpAttempts_LocksOutAccount()
-    {
-        const string email = "totp-throttling@example.com";
-        var user = await CreateUserAsync(email, "Correct-Horse-1!");
-
-        await EnrollAndConfirmAsync(user);
-        var flowToken = (await GetOptionsAsync(email)).Token;
-
-        for (var i = 0; i < MaxFailedAccessAttempts; i++)
-        {
-            using var scope = Provider.CreateScope();
-            var authController = CreateAuthController(scope.ServiceProvider);
-
-            await authController.Verify(new AuthVerifyRequest
-            {
-                Token = flowToken,
-                Method = "totp",
-                Code = "000000"
-            });
-        }
-
-        using var lockoutScope = Provider.CreateScope();
-        var userManager = lockoutScope.ServiceProvider.GetRequiredService<UserManager<User>>();
-        var reloaded = await userManager.FindByEmailAsync(email);
-
-        Assert.True(await userManager.IsLockedOutAsync(reloaded));
-    }
-
-    [Fact]
-    public async Task RevokedTotp_CanNoLongerSignIn()
+    public async Task RevokedTotp_IsNoLongerAskedFor()
     {
         const string email = "totp-revoked@example.com";
-        const string password = "Correct-Horse-1!";
-        var user = await CreateUserAsync(email, password);
+        var user = await CreateUserAsync(email, Password);
 
-        var secret = await EnrollAndConfirmAsync(user);
+        await EnrollAndConfirmAsync(user);
 
         using (var scope = Provider.CreateScope())
         {
@@ -180,29 +271,17 @@ public class TotpAuthTests : IdentityAuthTestBase
             var wrongPasswordResult = await controller.Revoke(new RevokeTotpRequest { Password = "nope" });
             Assert.IsType<BadRequestObjectResult>(wrongPasswordResult);
 
-            var revokeResult = await controller.Revoke(new RevokeTotpRequest { Password = password });
+            var revokeResult = await controller.Revoke(new RevokeTotpRequest { Password = Password });
             Assert.IsType<OkResult>(revokeResult);
         }
 
-        var flowToken = (await GetOptionsAsync(email)).Token;
-        Assert.DoesNotContain("totp", (await GetOptionsAsync(email)).Methods);
-
         using var authScope = Provider.CreateScope();
-        var authController = CreateAuthController(authScope.ServiceProvider);
+        var (authController, result) = await FirstStepAsync(authScope.ServiceProvider, user, "password");
 
-        // A step-ahead code, same reasoning as the happy-path test: makes
-        // sure this fails because the credential is gone, not because it
-        // collided with the time step confirmation already consumed.
-        var code = new Totp(Base32Encoding.ToBytes(secret)).ComputeTotp(DateTime.UtcNow.AddSeconds(30));
-
-        var result = await authController.Verify(new AuthVerifyRequest
-        {
-            Token = flowToken,
-            Method = "totp",
-            Code = code
-        });
-
-        Assert.False(result.Succeeded);
+        // With the authenticator gone the password is enough again.
+        Assert.False(result.RequiresTwoFactor);
+        Assert.True(result.Succeeded);
+        Assert.True(HasSession(authController.HttpContext));
     }
 
     /// <summary>

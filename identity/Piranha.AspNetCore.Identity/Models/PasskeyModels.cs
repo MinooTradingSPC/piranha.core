@@ -100,7 +100,7 @@ public sealed class AuthVerifyRequest
     public string Token { get; set; }
 
     /// <summary>
-    /// "password", "passkey", "totp", or "email-otp".
+    /// "password", "passkey", "email-otp", or "totp" as the second step.
     /// </summary>
     public string Method { get; set; }
 
@@ -137,6 +137,12 @@ public sealed class AuthVerifyResponse
     public bool Succeeded { get; set; }
     public string Message { get; set; }
     public string ReturnUrl { get; set; }
+
+    /// <summary>
+    /// True when the first step was accepted and the user still has to send
+    /// an authenticator code with the "totp" method.
+    /// </summary>
+    public bool RequiresTwoFactor { get; set; }
 
     /// <summary>
     /// True when the user signed in with the email-otp recovery method and
